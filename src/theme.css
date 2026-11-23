@@ -150,19 +150,17 @@
   max-width: 100%;
   scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
 }
 
-/* Solo en semana: alto acotado al viewport con scroll interno (horas y días) */
+/* Semana/día: scroll horizontal para días; el vertical lo maneja la página
+   (sin scroll interno que secuestre el gesto en móvil). */
 .week-scroll.week-mode {
-  max-height: 58vh;
-  overflow: auto;
-}
-
-@media (min-width: 640px) {
-  .week-scroll.week-mode {
-    max-height: 70vh;
-  }
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
 }
 
 .week-scroll::-webkit-scrollbar {

@@ -12,7 +12,7 @@ const firebaseConfig = {
 let tasks = {};
 // Huella de build visible (consola + diagnóstico): permite saber qué
 // código corre realmente en cada dispositivo.
-const APP_BUILD = '2026-11-20-dayview-v1';
+const APP_BUILD = '2026-11-23-dayview-v2';
 // ===== MÓDULO RECORDATORIOS (pagos / festividades / horarios) =====
 // kind: 'pago' | 'festividad' | 'horario'. Las fechas efectivas van en
 // `dates[]` (pago: una por cuota; festividad/horario: ocurrencias).
@@ -6397,9 +6397,9 @@ function updateRemindersViewButton() {
   btn.setAttribute( 'aria-pressed', String( filtered ) );
   btn.title = filtered ? 'Mostrar todas las actividades' : 'Ver solo recordatorios';
   const icon = document.getElementById( 'remindersViewIcon' );
-  if ( icon ) icon.className = filtered ? 'fas fa-bell' : 'fas fa-list-check';
+  if ( icon ) icon.className = filtered ? 'fas fa-list-check' : 'fas fa-bell';
   const label = document.getElementById( 'remindersViewLabel' );
-  if ( label ) label.textContent = filtered ? 'Recordatorios' : 'Mostrar tareas';
+  if ( label ) label.textContent = filtered ? 'Mostrar tareas' : 'Ver recordatorios';
 }
 
 function toggleRemindersView() {
@@ -6444,52 +6444,92 @@ function toggleTaskForm( forceOpen ) {
   }
 }
 
-// ===== FAB inteligente: Ver actividades / Ir al formulario =====
-let smartNavMode = 'agenda';
-let smartNavObserver = null;
+// ===== FAB contextual: Ver calendario → Ver actividades → Ir al inicio =====
+let smartNavMode = 'calendar';
+let smartNavScrollBound = false;
+let smartNavTicking = false;
 
 const safeScrollIntoView = ( el, opts ) => {
   if ( el && typeof el.scrollIntoView === 'function' ) el.scrollIntoView( opts );
 };
 
 function setSmartNavMode( mode ) {
-  smartNavMode = mode === 'form' ? 'form' : 'agenda';
+  smartNavMode = ( mode === 'agenda' || mode === 'top' ) ? mode : 'calendar';
   const label = document.getElementById( 'fabSmartNavLabel' );
   const icon = document.getElementById( 'fabSmartNavIcon' );
   const btn = document.getElementById( 'fabSmartNav' );
-  if ( label ) label.textContent = smartNavMode === 'form' ? 'Ir al formulario' : 'Ver actividades';
-  if ( icon ) icon.className = smartNavMode === 'form' ? 'fas fa-arrow-up' : 'fas fa-list-check';
-  if ( btn ) btn.title = smartNavMode === 'form' ? 'Subir al formulario de tareas' : 'Ver actividades de hoy';
+  const config = {
+    calendar: { label: 'Ver calendario', icon: 'fas fa-calendar-alt', title: 'Bajar al calendario' },
+    agenda: { label: 'Ver actividades', icon: 'fas fa-list-check', title: 'Ver actividades de hoy' },
+    top: { label: 'Ir al inicio', icon: 'fas fa-arrow-up', title: 'Volver al inicio' },
+  }[ smartNavMode ];
+  if ( label ) label.textContent = config.label;
+  if ( icon ) icon.className = config.icon;
+  if ( btn ) btn.title = config.title;
+}
+
+// Contexto según el scroll: formulario → calendario → actividades → inicio
+function updateSmartNavFromScroll() {
+  if ( smartNavTicking ) return;
+  smartNavTicking = true;
+  const run = () => {
+    smartNavTicking = false;
+    const doc = document.documentElement;
+    const atBottom = window.scrollY + window.innerHeight >= doc.scrollHeight - 100;
+    if ( atBottom ) {
+      setSmartNavMode( 'top' );
+      return;
+    }
+    const calendar = document.getElementById( 'calendarColumn' );
+    const panel = document.getElementById( 'dailyTaskPanel' );
+    const panelVisible = panel && !panel.classList.contains( 'hidden' );
+    const panelRect = panelVisible ? panel.getBoundingClientRect() : null;
+    const calRect = calendar ? calendar.getBoundingClientRect() : null;
+    if ( panelRect && panelRect.top < window.innerHeight * 0.75 ) {
+      setSmartNavMode( 'top' );
+      return;
+    }
+    if ( calRect && calRect.top <= window.innerHeight * 0.35 ) {
+      setSmartNavMode( 'agenda' );
+      return;
+    }
+    setSmartNavMode( 'calendar' );
+  };
+  if ( typeof requestAnimationFrame === 'function' ) requestAnimationFrame( run );
+  else run();
 }
 
 function initSmartNav() {
-  setSmartNavMode( 'agenda' );
-  const panel = document.getElementById( 'dailyTaskPanel' );
-  if ( !panel || typeof IntersectionObserver === 'undefined' ) return;
-  if ( smartNavObserver ) smartNavObserver.disconnect();
-  smartNavObserver = new IntersectionObserver( ( entries ) => {
-    setSmartNavMode( entries[ 0 ].isIntersecting ? 'form' : 'agenda' );
-  }, { threshold: 0.2 } );
-  smartNavObserver.observe( panel );
+  updateSmartNavFromScroll();
+  if ( smartNavScrollBound ) return;
+  smartNavScrollBound = true;
+  window.addEventListener( 'scroll', updateSmartNavFromScroll, { passive: true } );
+  window.addEventListener( 'resize', updateSmartNavFromScroll );
 }
 
 function smartNavGo() {
-  if ( smartNavMode === 'form' ) {
-    toggleTaskForm( true );
-    setTimeout( () => {
-      safeScrollIntoView( document.getElementById( 'formCard' ) || document.getElementById( 'formColumn' ), {
-        behavior: 'smooth', block: 'start',
-      } );
-    }, 80 );
+  if ( smartNavMode === 'top' ) {
+    try { window.scrollTo( { top: 0, behavior: 'smooth' } ); } catch ( e ) { window.scrollTo( 0, 0 ); }
     return;
   }
+
+  if ( smartNavMode === 'calendar' ) {
+    safeScrollIntoView( document.getElementById( 'calendarColumn' ), { behavior: 'smooth', block: 'start' } );
+    return;
+  }
+
+  // Vista de actividades: solo si hoy tiene contenido
   const today = getTodayString();
+  if ( !dayHasActivities( today ) ) {
+    showNotification( 'No hay actividades para hoy', 'info' );
+    safeScrollIntoView( document.getElementById( 'calendarColumn' ), { behavior: 'smooth', block: 'end' } );
+    return;
+  }
   const date = new Date( today + 'T12:00:00' );
   showDailyTaskPanel( today, date.getDate() );
   setTimeout( () => {
     safeScrollIntoView( document.getElementById( 'dailyTaskPanel' ), { behavior: 'smooth', block: 'start' } );
-    safeScrollIntoView( document.querySelector( '.week-today' ), { behavior: 'smooth', block: 'nearest', inline: 'center' } );
-  }, 150 );
+  }, 120 );
 }
 
 // Abre el modal de creación (usado por el FAB en todos los dispositivos)
