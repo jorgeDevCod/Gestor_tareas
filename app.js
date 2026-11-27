@@ -12,7 +12,7 @@ const firebaseConfig = {
 let tasks = {};
 // Huella de build visible (consola + diagnóstico): permite saber qué
 // código corre realmente en cada dispositivo.
-const APP_BUILD = '2026-11-27-checks-v1';
+const APP_BUILD = '2026-11-27-checks-v2';
 // ===== MÓDULO RECORDATORIOS (pagos / festividades / horarios) =====
 // kind: 'pago' | 'festividad' | 'horario'. Las fechas efectivas van en
 // `dates[]` (pago: una por cuota; festividad/horario: ocurrencias).
@@ -5591,7 +5591,7 @@ function showDeleteTaskModal( dateStr, taskId, task, similarTasks ) {
         </div>` : ""}
       </div>` : ""}
 
-      <p id="deleteWarning" class="text-xs text-red-600 dark:text-red-300 mb-4 ${recurring ? "" : "hidden"}">
+      <p id="deleteWarning" class="text-xs text-red-600 dark:text-red-300 mb-4">
         <i class="fas fa-exclamation-triangle mr-1"></i>Esta acción no se puede deshacer.
       </p>
 
@@ -5626,10 +5626,9 @@ function showDeleteTaskModal( dateStr, taskId, task, similarTasks ) {
     const scope = modal.querySelector( 'input[name="deleteScope"]:checked' )?.value || "single";
     if ( !warning ) return;
     if ( scope === "single" ) {
-      warning.classList.add( "hidden" );
+      warning.innerHTML = `<i class="fas fa-exclamation-triangle mr-1"></i>Se eliminará esta tarea. Esta acción no se puede deshacer.`;
       return;
     }
-    warning.classList.remove( "hidden" );
     if ( scope === "custom" ) {
       const selected = dateBoxes().filter( ( cb ) => cb.checked ).length;
       const total = dateBoxes().length;
@@ -5658,6 +5657,7 @@ function showDeleteTaskModal( dateStr, taskId, task, similarTasks ) {
     updateWarning();
   } );
   dateBoxes().forEach( ( cb ) => cb.addEventListener( "change", updateWarning ) );
+  updateWarning();
 
   modal.querySelector( "#confirmDeleteTaskBtn" ).addEventListener( "click", () => {
     const scope = modal.querySelector( 'input[name="deleteScope"]:checked' )?.value || "single";
