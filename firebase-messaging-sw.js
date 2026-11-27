@@ -29,7 +29,7 @@ const firebaseConfig = {
 // El init real (initializeApp + messaging) ocurre en initFirebaseSW() de
 // forma asíncrona para no tumbar el registro si gstatic falla.
 
-const CACHE_VERSION = 'v6.3';
+const CACHE_VERSION = 'v6.4';
 const CACHE_STATIC = `static-${CACHE_VERSION}`;
 const CACHE_DYNAMIC = `dynamic-${CACHE_VERSION}`;
 
@@ -208,6 +208,7 @@ async function checkReminderNotifications( today ) {
 
             if ( r.kind === 'pago' ) {
                 for ( const c of ( r.cuotas || [] ) ) {
+                    if ( c.pagada ) continue;
                     if ( c.fecha === today ) {
                         const key = `rem-${r.id}-${c.fecha}`;
                         if ( !( await wasNotificationSent( key ) ) ) {

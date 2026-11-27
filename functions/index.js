@@ -349,6 +349,22 @@ exports.dispatchAlert = onRequest( { secrets: [ ALERT_SECRET ] }, async ( req, r
                 return;
             }
         }
+        // Pagos ya marcados como pagados: no avisar
+        if ( p.kind === 'rem-due' || p.kind === 'rem-late' ) {
+            const snap = await admin.firestore().collection( 'users' ).doc( p.uid ).collection( 'reminders' ).doc( p.docId ).get();
+            const rem = snap.data();
+            if ( !rem ) {
+                console.log( `⏭️ dispatch obsoleto (recordatorio borrado): ${p.tag}` );
+                res.status( 200 ).send( 'stale' );
+                return;
+            }
+            const cuota = ( rem.cuotas || [] ).find( ( c ) => c.fecha === p.dateStr );
+            if ( cuota && cuota.pagada ) {
+                console.log( `⏭️ dispatch omitido (pago ya registrado): ${p.tag}` );
+                res.status( 200 ).send( 'paid' );
+                return;
+            }
+        }
         const claimed = await claimNotification( p.uid, p.tag );
         if ( !claimed ) {
             console.log( `⏭️ dispatch duplicado evitado: ${p.tag}` );

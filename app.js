@@ -12,7 +12,7 @@ const firebaseConfig = {
 let tasks = {};
 // Huella de build visible (consola + diagnóstico): permite saber qué
 // código corre realmente en cada dispositivo.
-const APP_BUILD = '2026-11-23-dayview-v2';
+const APP_BUILD = '2026-11-27-checks-v1';
 // ===== MÓDULO RECORDATORIOS (pagos / festividades / horarios) =====
 // kind: 'pago' | 'festividad' | 'horario'. Las fechas efectivas van en
 // `dates[]` (pago: una por cuota; festividad/horario: ocurrencias).
@@ -2843,6 +2843,10 @@ document.addEventListener( 'click', ( e ) => {
     case 'task-check':
       requestTaskCompletion( date, id );
       break;
+    case 'reminder-check':
+      closeAllModals();
+      toggleReminderPaid( id, el.dataset.index );
+      break;
     case 'smart-nav':
       smartNavGo();
       break;
@@ -4049,20 +4053,7 @@ function weekItemPill( entry, dateStr, opts = {} ) {
     const timeHtml = entry.untimed
       ? `<span class="wk-time-min sm:hidden"><i class="fas fa-clock"></i></span><span class="wk-time hidden sm:inline">sin hora</span>`
       : `<span class="wk-time-min sm:hidden">${shortTime}</span><span class="wk-time hidden sm:inline">${t.time}</span>`;
-    const isCompleted = t.state === "completed";
-    const isStarted = t.state === "inProgress" || t.state === "paused" || ( t.elapsedMin || 0 ) > 0;
-    const checkHtml = opts.showCheck
-      ? `<button type="button" data-action="task-check" data-date="${dateStr}" data-id="${t.id}"
-                 role="checkbox" aria-checked="${isCompleted}" aria-label="Marcar actividad como completada"
-                 title="${isCompleted ? "Actividad completada" : isStarted ? "Marcar como completada" : "Inicia la actividad para poder marcarla"}"
-                 class="wk-check ${isCompleted
-          ? "bg-green-500 border-green-600 text-white"
-          : isStarted
-            ? "bg-white border-green-400 text-green-600 dark:bg-gray-700 dark:border-green-500"
-            : "bg-gray-100 border-gray-300 text-gray-300 dark:bg-gray-700 dark:border-gray-600"}">
-            <i class="fas fa-check"></i>
-          </button>`
-      : "";
+    const checkHtml = opts.showCheck ? taskCheckHTML( t, dateStr, 'xs' ) : "";
     return `<div class="wk-pill ${cls}${entry.untimed ? " wk-pill-none" : ""} border-l-4"
                  data-action="week-item-view" data-date="${dateStr}" data-id="${t.id}"
                  style="border-left-color:${priority.color}"
@@ -4071,12 +4062,13 @@ function weekItemPill( entry, dateStr, opts = {} ) {
     </div>`;
   }
   const style = REMINDER_PILL[ entry.item.kind ] || REMINDER_PILL.pago;
-  const late = reminderOverdueDays( entry.item.kind, dateStr );
-  return `<div class="wk-pill ${late > 0 ? "bg-red-500 text-white" : style.cls} wk-pill-none border-l-4"
+  const late = reminderOverdueDays( entry.item.kind, dateStr, entry.item.paid );
+  const payCheck = opts.showCheck ? paymentCheckHTML( entry.item, 'xs' ) : "";
+  return `<div class="wk-pill ${late > 0 ? "bg-red-500 text-white" : style.cls} ${entry.item.paid ? "opacity-80" : ""} wk-pill-none border-l-4"
                data-action="week-item-view" data-date="${dateStr}" data-reminder-id="${entry.item.reminderId}"
-               style="border-left-color:${late > 0 ? "#b91c1c" : style.border}"
-               title="${entry.item.title} · ${reminderLabel( reminders[ entry.item.reminderId ] )}${late > 0 ? ` · atrasada ${late}d` : ""}">
-    <span class="wk-dot"><i class="fas ${late > 0 ? "fa-exclamation-triangle" : style.icon}"></i></span><span class="truncate">${entry.item.title}</span>${eye( `data-reminder-id="${entry.item.reminderId}"` )}
+               style="border-left-color:${late > 0 ? "#b91c1c" : entry.item.paid ? "#10b981" : style.border}"
+               title="${entry.item.title} · ${reminderLabel( reminders[ entry.item.reminderId ] )}${entry.item.paid ? " · pagado" : ""}${late > 0 ? ` · atrasada ${late}d` : ""}">
+    <span class="wk-dot"><i class="fas ${late > 0 ? "fa-exclamation-triangle" : entry.item.paid ? "fa-check-circle" : style.icon}"></i></span><span class="truncate">${entry.item.title}</span>${eye( `data-reminder-id="${entry.item.reminderId}"` )}${payCheck}
   </div>`;
 }
 
@@ -4222,7 +4214,7 @@ function showWeekActivityModal( dateStr, { taskId = null, reminderId = null } = 
     actionAttrs = `data-id="${task.id}"`;
   } else {
     const r = reminders[ remItem.reminderId ] || {};
-    const late = reminderOverdueDays( remItem.kind, dateStr );
+    const late = reminderOverdueDays( remItem.kind, dateStr, remItem.paid );
     title = remItem.title;
     typeLabel = reminderLabel( r ) || "Recordatorio";
     icon = ( REMINDER_PILL[ remItem.kind ] || REMINDER_PILL.pago ).icon;
@@ -4231,10 +4223,17 @@ function showWeekActivityModal( dateStr, { taskId = null, reminderId = null } = 
       [ "Tipo", typeLabel ],
       remItem.subtitle ? [ "Detalle", remItem.subtitle ] : null,
       r.description ? [ "Descripción", r.description ] : null,
-      [ "Estado", late > 0 ? `Atrasada ${late} día(s)` : "Al día" ],
+      [ "Estado", remItem.paid ? "Pagado" : late > 0 ? `Atrasada ${late} día(s)` : remItem.kind === "pago" ? "Pendiente de pago" : "Al día" ],
     ];
-    actionAttrs = `data-reminder-id="${remItem.reminderId}"`;
+    actionAttrs = `data-reminder-id="${remItem.reminderId}" data-index="${remItem.cuotaIndex ?? 0}"`;
   }
+
+  const payAction = remItem && remItem.kind === "pago"
+    ? `<button type="button" data-action="reminder-check" data-id="${remItem.reminderId}" data-index="${remItem.cuotaIndex}"
+              class="w-full flex items-center justify-center gap-1.5 ${remItem.paid ? "bg-emerald-600 hover:bg-emerald-700" : "bg-amber-500 hover:bg-amber-600"} text-white py-2 rounded-lg transition text-sm font-medium mb-2">
+         <i class="fas ${remItem.paid ? "fa-check" : "fa-money-bill-wave"}"></i>${remItem.paid ? "Desmarcar pago" : "Marcar como pagado"}
+       </button>`
+    : "";
 
   const modal = document.createElement( "div" );
   modal.id = "weekActivityModal";
@@ -4259,6 +4258,7 @@ function showWeekActivityModal( dateStr, { taskId = null, reminderId = null } = 
             <span class="min-w-0 flex-1 text-gray-700 dark:text-gray-200 break-words whitespace-pre-wrap">${value}</span>
           </div>` ).join( "" )}
       </div>
+      ${payAction}
       <div class="flex gap-2">
         <button type="button" data-action="week-activity-edit" data-date="${dateStr}" ${actionAttrs}
                 class="flex-1 flex items-center justify-center gap-1.5 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition text-sm font-medium">
@@ -4287,9 +4287,19 @@ function getRemindersForDate( dateStr ) {
   Object.values( reminders ).forEach( ( r ) => {
     if ( !r ) return;
     if ( r.kind === 'pago' ) {
-      ( r.cuotas || [] ).forEach( ( c ) => {
+      ( r.cuotas || [] ).forEach( ( c, index ) => {
         if ( c.fecha === dateStr ) {
-          items.push( { reminderId: r.id, kind: 'pago', title: r.title, subtitle: `${c.etiqueta} • S/ ${c.monto}`, time: null } );
+          items.push( {
+            reminderId: r.id,
+            kind: 'pago',
+            title: r.title,
+            subtitle: `${c.etiqueta} • S/ ${c.monto}`,
+            time: null,
+            cuotaIndex: index,
+            etiqueta: c.etiqueta,
+            monto: c.monto,
+            paid: !!c.pagada,
+          } );
         }
       } );
     } else if ( r.kind === 'festividad' ) {
@@ -4309,36 +4319,79 @@ function diffDaysStr( fromStr, toStr ) {
 }
 
 // Días de retraso de un recordatorio en una fecha (0 = al día)
-function reminderOverdueDays( kind, dateStr ) {
+function reminderOverdueDays( kind, dateStr, paid = false ) {
+  if ( paid ) return 0;
   const today = getTodayString();
   if ( dateStr >= today ) return 0;
   return diffDaysStr( dateStr, today );
 }
 
+// Check de pagos: se marca/desmarca por cuota, sin exigir "inicio".
+function paymentCheckHTML( item, size = 'md' ) {
+  if ( !item || item.kind !== 'pago' || item.cuotaIndex == null ) return '';
+  const paid = !!item.paid;
+  const small = size === 'xs';
+  const sizeCls = small ? 'wk-check' : 'w-9 h-9 rounded-lg border-2 flex items-center justify-center';
+  const stateCls = paid
+    ? 'bg-emerald-500 border-emerald-600 text-white'
+    : 'bg-white border-amber-500 text-amber-600 hover:bg-amber-50 dark:bg-gray-700 dark:border-amber-400 dark:hover:bg-amber-900/30';
+  const title = paid ? 'Pago registrado; tocar para desmarcar' : 'Marcar este pago como pagado';
+  return `<button type="button" data-action="reminder-check" data-id="${item.reminderId}" data-index="${item.cuotaIndex}"
+                 role="checkbox" aria-checked="${paid}" aria-label="${title}" title="${title}"
+                 class="${sizeCls} ${stateCls} transition">
+            ${paid ? '<i class="fas fa-check text-[0.85em]"></i>' : ''}
+          </button>`;
+}
+
+function toggleReminderPaid( reminderId, cuotaIndex ) {
+  const r = reminders[ reminderId ];
+  const index = Number( cuotaIndex );
+  const cuota = r?.cuotas?.[ index ];
+  if ( !r || !cuota ) return;
+
+  cuota.pagada = !cuota.pagada;
+  cuota.pagadaAt = cuota.pagada ? new Date().toISOString() : null;
+
+  saveReminders();
+  enqueueReminderSync( 'update', r );
+  showNotification(
+    cuota.pagada ? 'Pago marcado como pagado' : 'Pago marcado como pendiente',
+    cuota.pagada ? 'success' : 'info'
+  );
+}
+
 function createReminderPill( item, dateStr, fullName = false ) {
   const style = REMINDER_PILL[ item.kind ] || REMINDER_PILL.pago;
-  const late = reminderOverdueDays( item.kind, dateStr );
+  const late = reminderOverdueDays( item.kind, dateStr, item.paid );
+  const paidMark = item.kind === 'pago' && item.paid
+    ? '<i class="fas fa-check-circle ml-1 text-emerald-700"></i>'
+    : '';
   return `
-    <div class="reminder-item text-xs p-1 rounded ${late > 0 ? 'bg-red-500 text-white' : style.cls} border-l-4 ${fullName ? "break-words whitespace-normal" : "truncate"}"
+    <div class="reminder-item text-xs p-1 rounded ${late > 0 ? 'bg-red-500 text-white' : style.cls} ${item.paid ? 'opacity-80' : ''} border-l-4 ${fullName ? "break-words whitespace-normal" : "truncate"}"
          data-reminder-id="${item.reminderId}" data-date="${dateStr}"
          style="border-left-color: ${late > 0 ? '#b91c1c' : style.border}"
-         title="${item.title} | ${reminderLabel( reminders[ item.reminderId ] )}${late > 0 ? ` | Atrasada ${late}d` : ''}">
-      <i class="fas ${late > 0 ? 'fa-exclamation-triangle' : style.icon} mr-1 opacity-75"></i>${item.title}${late > 0 ? ' · atrasada' : ''}
+         title="${item.title} | ${reminderLabel( reminders[ item.reminderId ] )}${item.paid ? ' | Pagado' : ''}${late > 0 ? ` | Atrasada ${late}d` : ''}">
+      <i class="fas ${late > 0 ? 'fa-exclamation-triangle' : style.icon} mr-1 opacity-75"></i>${item.title}${item.paid ? ' · pagado' : ''}${late > 0 ? ' · atrasada' : ''}${paidMark}
     </div>`;
 }
 
 function createReminderCard( item, dateStr ) {
   const r = reminders[ item.reminderId ];
   const style = REMINDER_PILL[ item.kind ] || REMINDER_PILL.pago;
-  const late = reminderOverdueDays( item.kind, dateStr );
+  const late = reminderOverdueDays( item.kind, dateStr, item.paid );
   const lateRibbon = late > 0 ? `
     <div class="bg-red-500 text-white p-2 mb-3 rounded text-xs font-semibold flex items-center">
       <i class="fas fa-exclamation-triangle mr-2"></i>
       Atrasada — ${late} día(s) de retraso
     </div>` : '';
+  const payStatus = item.kind === 'pago'
+    ? `<div class="mt-1 text-[11px] font-semibold ${item.paid ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">
+         ${item.paid ? 'Pagado' : 'Pendiente de pago'}
+       </div>`
+    : '';
   return `
     <div class="panel-task-item bg-white dark:bg-gray-800 rounded-lg shadow-md p-4 mb-4 border-l-4"
-         style="border-left-color: ${style.border}"
+         style="border-left-color: ${item.paid ? '#10b981' : style.border}"
          data-reminder-id="${item.reminderId}">
       ${lateRibbon}
       <div class="flex items-start justify-between gap-3">
@@ -4346,8 +4399,10 @@ function createReminderCard( item, dateStr ) {
           <span class="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full mb-1 ${style.cls}">${reminderLabel( r )}</span>
           <div class="font-semibold text-base text-gray-800 dark:text-gray-200 break-words">${item.title}</div>
           <div class="text-sm text-gray-600 dark:text-gray-400 mt-1">${item.subtitle || ''}</div>
+          ${payStatus}
         </div>
-        <div class="flex flex-row sm:flex-col gap-2 flex-shrink-0">
+        <div class="flex flex-row sm:flex-col gap-2 flex-shrink-0 items-center">
+          ${paymentCheckHTML( item, 'md' )}
           <button data-action="reminder-edit" data-id="${item.reminderId}"
                   class="text-blue-500 hover:text-blue-700 p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900 transition" title="Editar">
             <i class="fas fa-edit text-sm"></i>
@@ -4487,7 +4542,7 @@ function showDailyTaskPanel( dateStr, day ) {
   updatePanelDateHeader( dateStr, day, dayTasks );
 
   const remItems = getRemindersForDate( dateStr );
-  const remOverdue = remItems.filter( ( it ) => reminderOverdueDays( it.kind, dateStr ) > 0 ).length;
+  const remOverdue = remItems.filter( ( it ) => !it.paid && reminderOverdueDays( it.kind, dateStr, it.paid ) > 0 ).length;
 
   if ( dayTasks.length === 0 && remItems.length === 0 ) {
     // El panel solo existe cuando el día tiene actividades.
@@ -4511,7 +4566,7 @@ function showDailyTaskPanel( dateStr, day ) {
       .join( "" );
   }
 
-  updatePanelProgress( dayTasks );
+  updatePanelProgress( dayTasks, remItems );
 
   const addQuickTaskBtn = document.getElementById( "addQuickTaskBtn" );
   if ( addQuickTaskBtn ) {
@@ -4536,6 +4591,35 @@ function sortTasksByPriority( tasks ) {
     // Finalmente por título
     return a.title.localeCompare( b.title );
   } );
+}
+
+// Check de tareas: vacío cuando está disponible, candado si no se ha
+// iniciado y check solo cuando está completada.
+function taskCheckHTML( task, dateStr, size = 'md' ) {
+  const completed = task.state === 'completed';
+  const available = task.state === 'inProgress' || task.state === 'paused';
+  const locked = !completed && !available;
+  const small = size === 'xs';
+  const icon = completed ? 'fa-check' : locked ? 'fa-lock' : '';
+  const sizeCls = small
+    ? 'wk-check'
+    : 'w-9 h-9 rounded-lg border-2 flex items-center justify-center';
+  const stateCls = completed
+    ? 'bg-emerald-500 border-emerald-600 text-white'
+    : available
+      ? 'bg-white border-emerald-500 text-emerald-600 hover:bg-emerald-50 dark:bg-gray-700 dark:border-emerald-400 dark:hover:bg-emerald-900/30'
+      : 'bg-gray-100 border-gray-300 text-gray-400 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-500';
+  const title = completed
+    ? 'Actividad completada'
+    : available
+      ? 'Marcar como completada'
+      : 'Inicia la actividad para poder marcarla';
+  return `<button type="button" data-action="task-check" data-date="${dateStr}" data-id="${task.id}"
+                 role="checkbox" aria-checked="${completed}" aria-disabled="${completed || locked}" aria-label="${title}"
+                 title="${title}"
+                 class="${sizeCls} ${stateCls} ${completed ? 'cursor-default' : locked ? 'cursor-not-allowed' : 'cursor-pointer'} transition">
+            ${icon ? `<i class="fas ${icon} text-[0.85em]"></i>` : ''}
+          </button>`;
 }
 
 function createPanelTaskElement( task, dateStr ) {
@@ -4573,20 +4657,8 @@ function createPanelTaskElement( task, dateStr ) {
         `;
   }
 
-  // Casilla de completado: solo se puede marcar si la actividad fue iniciada
-  const isCompleted = task.state === "completed";
-  const isStarted = task.state === "inProgress" || task.state === "paused" || ( task.elapsedMin || 0 ) > 0;
-  const checkBtn = `
-      <button type="button" data-action="task-check" data-date="${dateStr}" data-id="${task.id}"
-              role="checkbox" aria-checked="${isCompleted}" aria-label="Marcar actividad como completada"
-              title="${isCompleted ? "Actividad completada" : isStarted ? "Marcar como completada" : "Inicia la actividad para poder marcarla"}"
-              class="flex items-center justify-center w-9 h-9 rounded-lg border-2 transition ${isCompleted
-      ? "bg-green-500 border-green-600 text-white cursor-default"
-      : isStarted
-        ? "bg-white border-green-400 text-green-600 hover:bg-green-50 dark:bg-gray-700 dark:border-green-500"
-        : "bg-gray-50 border-gray-300 text-gray-300 dark:bg-gray-700 dark:border-gray-600 cursor-not-allowed"}">
-          <i class="fas fa-check text-sm"></i>
-      </button>`;
+  // Casilla de completado: neutra hasta completar; candado si no se inició
+  const checkBtn = taskCheckHTML( task, dateStr, 'md' );
 
   return `
     <div class="panel-task-item bg-white dark:bg-gray-800 rounded-lg shadow-md p-4 mb-4 border-l-4 transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5 ${showLateWarning ? 'bg-orange-50 dark:bg-orange-900' : ''}"
@@ -4736,16 +4808,21 @@ function requestTaskCompletion( dateStr, taskId ) {
   if ( !task ) return;
   if ( task.state === 'completed' ) return;
 
-  const started = task.state === 'inProgress' || task.state === 'paused' || ( task.elapsedMin || 0 ) > 0;
+  const started = task.state === 'inProgress' || task.state === 'paused';
   if ( !started ) {
-    showTaskStartRequiredModal();
+    showTaskStartRequiredModal( dateStr, taskId );
     return;
   }
 
   changeTaskStateWithTimer( dateStr, taskId, 'completed' );
 }
 
-function showTaskStartRequiredModal() {
+function startTaskFromCheckModal( dateStr, taskId ) {
+  closeAllModals();
+  changeTaskStateWithTimer( dateStr, taskId, 'inProgress' );
+}
+
+function showTaskStartRequiredModal( dateStr, taskId ) {
   closeAllModals();
   const modal = document.createElement( 'div' );
   modal.id = 'taskStartRequiredModal';
@@ -4757,11 +4834,16 @@ function showTaskStartRequiredModal() {
       </div>
       <h3 class="text-base font-semibold text-gray-800 dark:text-gray-100 mb-1">Actividad no iniciada</h3>
       <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
-        No puedes marcar esta actividad si no has empezado. Cámbiala a <strong>En proceso</strong> para comenzarla.
+        No puedes marcar esta actividad si no has empezado. Iníciala para poder completarla.
       </p>
-      <button data-action="close-modals" class="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition text-sm font-medium">
-        Entendido
-      </button>
+      <div class="flex gap-2">
+        <button data-action="close-modals" class="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 py-2 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition text-sm font-medium">
+          Cancelar
+        </button>
+        <button onclick="startTaskFromCheckModal('${dateStr}', '${taskId}')" class="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition text-sm font-medium">
+          <i class="fas fa-play mr-1"></i>Iniciar ahora
+        </button>
+      </div>
     </div>`;
   document.body.appendChild( modal );
   modal.addEventListener( 'click', ( e ) => {
@@ -4803,6 +4885,14 @@ function changeTaskStateWithLateTracking( dateStr, taskId, newState ) {
 
     delete task.completedLate;
     delete task.completedAt;
+  }
+
+  // Volver a pendiente reinicia el tiempo consumido: la actividad deja de
+  // contar como iniciada y el check vuelve a bloquearse.
+  if ( newState === "pending" ) {
+    task.elapsedMin = 0;
+    task.runSince = null;
+    stopTaskTimer( taskId );
   }
 
   // ✅ CRÍTICO: Actualizar con timestamp
@@ -5122,7 +5212,7 @@ function createTaskElement( task, dateStr, fullName = false ) {
   `;
 }
 
-function updatePanelProgress( dayTasks ) {
+function updatePanelProgress( dayTasks, remItems = [] ) {
   const progressBar = document.getElementById( "panelProgressBar" );
   const progressText = document.getElementById( "panelProgressText" );
 
@@ -5144,6 +5234,11 @@ function updatePanelProgress( dayTasks ) {
       ? 0
       : Math.round( ( completedTasks / dayTasks.length ) * 100 );
 
+  const payments = remItems.filter( ( item ) => item.kind === "pago" );
+  const paymentsChip = payments.length > 0
+    ? `<span class="text-amber-600 dark:text-amber-400">Pagos ${payments.filter( ( p ) => p.paid ).length}/${payments.length}</span>`
+    : "";
+
   progressBar.style.width = `${progress}%`;
   progressText.innerHTML = `
         ${progress}% |
@@ -5151,6 +5246,7 @@ function updatePanelProgress( dayTasks ) {
         <span class="text-blue-600">${inProgressTasks} ▶</span>
         <span class="text-orange-600">${pausedTasks} ⏸</span>
         <span class="text-gray-600">${pendingTasks} ⏸</span>
+        ${paymentsChip}
     `;
 }
 
@@ -5417,14 +5513,166 @@ function deleteTaskWithOptions( dateStr, taskId ) {
 
   // Buscar tareas similares (repetidas)
   const similarTasks = findSimilarTasksForDelete( task.title, task.time );
+  showDeleteTaskModal( dateStr, taskId, task, similarTasks );
+}
 
-  if ( similarTasks.count > 1 ) {
-    // Es tarea repetida → Mostrar opciones
-    showBulkDeleteModal( dateStr, taskId, task, similarTasks );
-  } else {
-    // Tarea única → Confirmación simple
-    confirmSingleDelete( dateStr, taskId, task );
-  }
+// Modal único de borrado: alcance + confirmación en un solo paso.
+function showDeleteTaskModal( dateStr, taskId, task, similarTasks ) {
+  const recurring = similarTasks.count > 1;
+  const dateLabel = new Date( dateStr + "T12:00:00" ).toLocaleDateString( "es-ES", {
+    weekday: "long", day: "numeric", month: "long",
+  } );
+  const dates = [ ...new Set( similarTasks.dates ) ].sort();
+  const canCustom = similarTasks.count > 2;
+
+  const modal = document.createElement( "div" );
+  modal.id = "deleteTaskModal";
+  modal.className = "fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4";
+  modal.innerHTML = `
+    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-md w-full p-5 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-start gap-3 mb-4">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-9 h-9 rounded-lg bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-300 flex items-center justify-center flex-shrink-0">
+            <i class="fas fa-trash-alt"></i>
+          </span>
+          <h3 class="text-base font-semibold text-gray-800 dark:text-gray-100">Eliminar tarea</h3>
+        </div>
+        <button onclick="document.getElementById('deleteTaskModal')?.remove()" class="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition" aria-label="Cerrar">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <div class="rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40 p-3 mb-4">
+        <p class="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">${task.title}</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+          ${dateLabel}${task.time ? " · " + task.time : ""}${recurring ? ` · ${similarTasks.count} ocurrencias` : ""}
+        </p>
+      </div>
+
+      ${recurring ? `
+      <div class="space-y-2 mb-4">
+        <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">¿Qué deseas eliminar?</p>
+        <label class="delete-scope flex items-start gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-600 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
+          <input type="radio" name="deleteScope" value="single" class="mt-1 accent-red-600" checked>
+          <span class="min-w-0">
+            <span class="block text-sm font-medium text-gray-800 dark:text-gray-100">Solo este día</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">${dateLabel}</span>
+          </span>
+        </label>
+        <label class="delete-scope flex items-start gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-600 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
+          <input type="radio" name="deleteScope" value="all" class="mt-1 accent-red-600">
+          <span class="min-w-0">
+            <span class="block text-sm font-medium text-gray-800 dark:text-gray-100">Todas las ocurrencias</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">${similarTasks.count} tareas con el mismo título y hora</span>
+          </span>
+        </label>
+        ${canCustom ? `
+        <label class="delete-scope flex items-start gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-600 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
+          <input type="radio" name="deleteScope" value="custom" class="mt-1 accent-red-600">
+          <span class="min-w-0">
+            <span class="block text-sm font-medium text-gray-800 dark:text-gray-100">Elegir días</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">Selecciona fechas concretas</span>
+          </span>
+        </label>
+        <div id="deleteCustomDates" class="hidden rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40 p-3">
+          <label class="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-200 mb-2 cursor-pointer">
+            <input type="checkbox" id="deleteAllDates" class="rounded accent-red-600" checked>
+            Todas las fechas
+          </label>
+          <div class="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto">
+            ${dates.map( ( d ) => {
+              const formatted = new Date( d + "T12:00:00" ).toLocaleDateString( "es-ES", { weekday: "short", day: "numeric", month: "short" } );
+              return `<label class="flex items-center gap-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded px-2 py-1.5 text-xs cursor-pointer">
+                <input type="checkbox" value="${d}" class="delete-date-checkbox rounded accent-red-600" checked>
+                <span class="text-gray-700 dark:text-gray-200">${formatted}</span>
+              </label>`;
+            } ).join( "" ) }
+          </div>
+        </div>` : ""}
+      </div>` : ""}
+
+      <p id="deleteWarning" class="text-xs text-red-600 dark:text-red-300 mb-4 ${recurring ? "" : "hidden"}">
+        <i class="fas fa-exclamation-triangle mr-1"></i>Esta acción no se puede deshacer.
+      </p>
+
+      <div class="flex gap-2">
+        <button onclick="document.getElementById('deleteTaskModal')?.remove()" class="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 py-2.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition text-sm font-medium">
+          Cancelar
+        </button>
+        <button id="confirmDeleteTaskBtn" class="flex-1 bg-red-600 text-white py-2.5 rounded-lg hover:bg-red-700 transition text-sm font-medium">
+          <i class="fas fa-trash-alt mr-1"></i>Eliminar
+        </button>
+      </div>
+    </div>`;
+
+  document.body.appendChild( modal );
+  modal.addEventListener( "click", ( e ) => {
+    if ( e.target === modal ) modal.remove();
+  } );
+
+  const scopeInputs = modal.querySelectorAll( 'input[name="deleteScope"]' );
+  const customBox = modal.querySelector( "#deleteCustomDates" );
+  const warning = modal.querySelector( "#deleteWarning" );
+  const dateBoxes = () => [ ...modal.querySelectorAll( ".delete-date-checkbox" ) ];
+  const syncScopeStyles = () => {
+    modal.querySelectorAll( ".delete-scope" ).forEach( ( label ) => {
+      const radio = label.querySelector( "input" );
+      label.classList.toggle( "border-red-500", !!radio?.checked );
+      label.classList.toggle( "bg-red-50", !!radio?.checked );
+      label.classList.toggle( "dark:bg-red-900/20", !!radio?.checked );
+    } );
+  };
+  const updateWarning = () => {
+    const scope = modal.querySelector( 'input[name="deleteScope"]:checked' )?.value || "single";
+    if ( !warning ) return;
+    if ( scope === "single" ) {
+      warning.classList.add( "hidden" );
+      return;
+    }
+    warning.classList.remove( "hidden" );
+    if ( scope === "custom" ) {
+      const selected = dateBoxes().filter( ( cb ) => cb.checked ).length;
+      const total = dateBoxes().length;
+      if ( allDates ) {
+        allDates.checked = selected === total && total > 0;
+        allDates.indeterminate = selected > 0 && selected < total;
+      }
+      warning.innerHTML = `<i class="fas fa-exclamation-triangle mr-1"></i>Se eliminarán ${selected} tarea${selected === 1 ? "" : "s"}. Esta acción no se puede deshacer.`;
+    } else {
+      warning.innerHTML = `<i class="fas fa-exclamation-triangle mr-1"></i>Se eliminarán ${similarTasks.count} tareas. Esta acción no se puede deshacer.`;
+    }
+  };
+
+  scopeInputs.forEach( ( input ) => {
+    input.addEventListener( "change", () => {
+      if ( customBox ) customBox.classList.toggle( "hidden", input.value !== "custom" || !input.checked );
+      syncScopeStyles();
+      updateWarning();
+    } );
+  } );
+  syncScopeStyles();
+
+  const allDates = modal.querySelector( "#deleteAllDates" );
+  allDates?.addEventListener( "change", () => {
+    dateBoxes().forEach( ( cb ) => { cb.checked = allDates.checked; } );
+    updateWarning();
+  } );
+  dateBoxes().forEach( ( cb ) => cb.addEventListener( "change", updateWarning ) );
+
+  modal.querySelector( "#confirmDeleteTaskBtn" ).addEventListener( "click", () => {
+    const scope = modal.querySelector( 'input[name="deleteScope"]:checked' )?.value || "single";
+    if ( scope === "custom" ) {
+      const selected = dateBoxes().filter( ( cb ) => cb.checked ).map( ( cb ) => cb.value );
+      if ( selected.length === 0 ) {
+        showNotification( "Selecciona al menos una fecha", "error" );
+        return;
+      }
+      window.selectedCustomDeleteDates = selected;
+    }
+    modal.remove();
+    if ( scope === "single" ) executeSingleDelete( dateStr, taskId, task );
+    else executeBulkDelete( dateStr, taskId, scope === "all" ? "all" : "custom" );
+  } );
 }
 
 /* Buscar tareas idénticas para eliminación*/
@@ -5442,13 +5690,6 @@ function findSimilarTasksForDelete( title, time ) {
   } );
 
   return { count: matchCount, dates };
-}
-
-/*Confirmación de eliminación simple*/
-function confirmSingleDelete( dateStr, taskId, task ) {
-  if ( confirm( `¿Eliminar la tarea "${task.title}"?\n\nEsta acción no se puede deshacer.` ) ) {
-    executeSingleDelete( dateStr, taskId, task );
-  }
 }
 
 /*Ejecutar eliminación de una sola tarea*/
@@ -5494,315 +5735,6 @@ function executeSingleDelete( dateStr, taskId, task ) {
       processSyncQueue();
     }, 100 );
   }
-}
-
-// MODAL DE ELIMINACIÓN MASIVA (se abre ENCIMA del modal que la invocó)
-function showBulkDeleteModal( dateStr, taskId, task, similarTasks ) {
-
-  const modal = document.createElement( "div" );
-  modal.id = "bulkDeleteModal";
-  modal.className = "fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4";
-
-  modal.innerHTML = `
-    <div class="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
-      <div class="flex justify-between items-center mb-4">
-        <h3 class="text-lg font-semibold text-gray-800">
-          <i class="fas fa-trash-alt text-red-500 mr-2"></i>Eliminar Tarea Recurrente
-        </h3>
-        <button onclick="closeAllModals()" class="text-gray-500 hover:text-gray-700 transition">
-          <i class="fas fa-times"></i>
-        </button>
-      </div>
-
-      <!-- Información de la tarea -->
-      <div class="bg-red-50 border-l-4 border-red-400 p-4 rounded-lg mb-4">
-        <div class="flex items-start">
-          <i class="fas fa-exclamation-triangle text-red-600 mt-1 mr-3 flex-shrink-0"></i>
-          <div class="flex-1">
-            <p class="text-sm font-medium text-red-800">
-              <strong>Tarea:</strong> ${task.title}
-            </p>
-            ${task.time ? `<p class="text-xs text-red-600 mt-1">Hora: ${task.time}</p>` : ''}
-            <p class="text-xs text-red-600 mt-2">
-              Esta tarea se repite en <strong>${similarTasks.count} días</strong>.
-              Selecciona cómo deseas eliminarla:
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Opciones de eliminación -->
-      <div class="space-y-3 mb-6">
-        <!-- Opción 1: Solo esta tarea -->
-        <button onclick="deleteSingleTaskFromBulk('${dateStr}', '${taskId}')"
-                class="w-full bg-blue-100 hover:bg-blue-200 text-blue-800 p-4 rounded-lg transition text-left group">
-          <div class="flex items-center">
-            <div class="w-10 h-10 bg-blue-500 text-white rounded-full flex items-center justify-center mr-3 flex-shrink-0 group-hover:scale-110 transition-transform">
-              <i class="fas fa-calendar-day text-lg"></i>
-            </div>
-            <div class="flex-1">
-              <div class="font-semibold">Eliminar solo esta tarea</div>
-              <div class="text-xs opacity-75 mt-1">
-                Solo en ${new Date( dateStr + 'T12:00:00' ).toLocaleDateString( 'es-ES', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long'
-  } )}
-              </div>
-            </div>
-            <i class="fas fa-chevron-right text-blue-400 ml-2"></i>
-          </div>
-        </button>
-
-        <!-- Opción 2: Todas las ocurrencias -->
-        <button onclick="showBulkDeleteConfirmation('${dateStr}', '${taskId}', 'all')"
-                class="w-full bg-red-100 hover:bg-red-200 text-red-800 p-4 rounded-lg transition text-left group">
-          <div class="flex items-center">
-            <div class="w-10 h-10 bg-red-500 text-white rounded-full flex items-center justify-center mr-3 flex-shrink-0 group-hover:scale-110 transition-transform">
-              <i class="fas fa-calendar-alt text-lg"></i>
-            </div>
-            <div class="flex-1">
-              <div class="font-semibold">Eliminar en todos los días</div>
-              <div class="text-xs opacity-75 mt-1">
-                Buscar y eliminar todas las ${similarTasks.count} ocurrencias
-              </div>
-            </div>
-            <i class="fas fa-chevron-right text-red-400 ml-2"></i>
-          </div>
-        </button>
-
-        <!-- Opción 3: Días personalizados -->
-        <button onclick="showCustomDatesDeleteSelector('${dateStr}', '${taskId}')"
-                class="w-full bg-orange-100 hover:bg-orange-200 text-orange-800 p-4 rounded-lg transition text-left group">
-          <div class="flex items-center">
-            <div class="w-10 h-10 bg-orange-500 text-white rounded-full flex items-center justify-center mr-3 flex-shrink-0 group-hover:scale-110 transition-transform">
-              <i class="fas fa-calendar-check text-lg"></i>
-            </div>
-            <div class="flex-1">
-              <div class="font-semibold">Eliminar en días personalizados</div>
-              <div class="text-xs opacity-75 mt-1">
-                Selecciona fechas específicas para eliminar
-              </div>
-            </div>
-            <i class="fas fa-chevron-right text-orange-400 ml-2"></i>
-          </div>
-        </button>
-      </div>
-
-      <!-- Botón cancelar -->
-      <button onclick="closeAllModals()"
-              class="w-full bg-gray-300 text-gray-700 dark:bg-gray-700 dark:text-gray-200 py-3 rounded-lg hover:bg-gray-400 dark:hover:bg-gray-600 transition font-medium">
-        <i class="fas fa-times mr-2"></i>Cancelar
-      </button>
-    </div>
-  `;
-
-  document.body.appendChild( modal );
-}
-
-// OPCIÓN 1: ELIMINAR SOLO UNA TAREA (el modal de borrado queda debajo)
-function deleteSingleTaskFromBulk( dateStr, taskId ) {
-  const task = tasks[ dateStr ]?.find( t => t.id === taskId );
-  if ( !task ) return;
-
-  if ( confirm( `¿Confirmas eliminar esta tarea solo del día seleccionado?\n\n"${task.title}"\n\nEsta acción no se puede deshacer.` ) ) {
-    executeSingleDelete( dateStr, taskId, task );
-  }
-}
-
-// OPCIÓN 2: ELIMINAR TODAS LAS OCURRENCIAS
-function showBulkDeleteConfirmation( dateStr, taskId, mode ) {
-  const task = tasks[ dateStr ]?.find( t => t.id === taskId );
-  if ( !task ) return;
-
-  // Se abre ENCIMA del modal que la invocó
-  const modal = document.createElement( "div" );
-  modal.id = "bulkDeleteConfirmModal";
-  modal.className = "fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4";
-
-  modal.innerHTML = `
-    <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-      <div class="text-center mb-6">
-        <div class="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <i class="fas fa-exclamation-triangle text-red-600 text-3xl"></i>
-        </div>
-        <h3 class="text-xl font-bold text-gray-800 mb-2">
-          Confirmar Eliminación Masiva
-        </h3>
-        <p class="text-gray-600 text-sm">
-          Estás a punto de eliminar <strong>${similarTasks.count} tareas</strong> en ${similarTasks.count} días diferentes.
-        </p>
-      </div>
-
-      <div class="bg-gray-50 rounded-lg p-4 mb-6">
-        <div class="text-sm text-gray-700">
-          <p class="font-semibold mb-2">Tarea a eliminar:</p>
-          <p class="text-gray-800 font-medium">"${task.title}"</p>
-          ${task.time ? `<p class="text-gray-600 text-xs mt-1">Hora: ${task.time}</p>` : ''}
-        </div>
-
-        <div class="mt-4 text-xs text-gray-500">
-          <p class="font-semibold mb-1">Primeras fechas afectadas:</p>
-          <ul class="list-disc list-inside space-y-1">
-            ${similarTasks.dates.slice( 0, 5 ).map( date => {
-    const dateObj = new Date( date + 'T12:00:00' );
-    return `<li>${dateObj.toLocaleDateString( 'es-ES', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short'
-    } )}</li>`;
-  } ).join( '' )}
-            ${similarTasks.count > 5 ? `<li class="font-semibold">... y ${similarTasks.count - 5} más</li>` : ''}
-          </ul>
-        </div>
-      </div>
-
-      <div class="bg-red-50 border-l-4 border-red-400 p-3 mb-6 text-sm text-red-700">
-        <i class="fas fa-exclamation-circle mr-2"></i>
-        <strong>Esta acción no se puede deshacer.</strong> Todas las tareas idénticas serán eliminadas permanentemente.
-      </div>
-
-      <div class="flex space-x-3">
-        <button onclick="executeBulkDelete('${dateStr}', '${taskId}', 'all')"
-                class="flex-1 bg-red-600 text-white py-3 rounded-lg hover:bg-red-700 transition font-medium">
-          <i class="fas fa-trash-alt mr-2"></i>Sí, Eliminar Todo
-        </button>
-        <button onclick="closeAllModals()"
-                class="flex-1 bg-gray-300 text-gray-700 dark:bg-gray-700 dark:text-gray-200 py-3 rounded-lg hover:bg-gray-400 dark:hover:bg-gray-600 transition font-medium">
-          Cancelar
-        </button>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild( modal );
-}
-
-// OPCIÓN 3: SELECTOR DE DÍAS PERSONALIZADOS (se abre ENCIMA)
-function showCustomDatesDeleteSelector( dateStr, taskId ) {
-  const task = tasks[ dateStr ]?.find( t => t.id === taskId );
-  if ( !task ) return;
-
-  // Encontrar todas las fechas con esta tarea
-  const matchingDates = [];
-  Object.entries( tasks ).forEach( ( [ date, dayTasks ] ) => {
-    if ( dayTasks.some( t => t.title === task.title && t.time === task.time ) ) {
-      matchingDates.push( date );
-    }
-  } );
-
-  const modal = document.createElement( "div" );
-  modal.id = "customDatesDeleteModal";
-  modal.className = "fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4";
-
-  modal.innerHTML = `
-    <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
-      <div class="flex justify-between items-center mb-4">
-        <h3 class="text-lg font-semibold text-gray-800">
-          <i class="fas fa-calendar-check text-orange-500 mr-2"></i>Seleccionar Fechas para Eliminar
-        </h3>
-        <button onclick="closeAllModals()" class="text-gray-500 hover:text-gray-700">
-          <i class="fas fa-times"></i>
-        </button>
-      </div>
-
-      <div class="bg-orange-50 border-l-4 border-orange-400 p-3 mb-4 text-sm text-orange-800">
-        <p class="font-medium">Tarea: <strong>"${task.title}"</strong></p>
-        <p class="text-xs mt-1">Selecciona los días donde deseas eliminar esta tarea</p>
-      </div>
-
-      <div class="mb-4">
-        <label class="flex items-center space-x-2 bg-blue-50 p-3 rounded cursor-pointer hover:bg-blue-100 transition">
-          <input type="checkbox" id="selectAllDeleteDates" onchange="toggleAllDeleteDates(this)" class="rounded">
-          <span class="text-sm font-medium">
-            <i class="fas fa-check-double mr-2 text-blue-600"></i>
-            Seleccionar todas (${matchingDates.length} fechas)
-          </span>
-        </label>
-      </div>
-
-      <div id="deleteDatesGrid" class="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-80 overflow-y-auto mb-4 border border-gray-200 rounded-lg p-3 bg-gray-50">
-        ${matchingDates.map( date => {
-    const dateObj = new Date( date + 'T12:00:00' );
-    const formattedDate = dateObj.toLocaleDateString( 'es-ES', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short'
-    } );
-    const isToday = date === getTodayString();
-    return `
-            <label class="flex items-center space-x-2 bg-white p-3 rounded-lg hover:bg-gray-100 cursor-pointer border border-gray-200 transition ${isToday ? 'ring-2 ring-blue-400' : ''}">
-              <input type="checkbox" value="${date}" class="custom-delete-date-checkbox rounded" checked>
-              <span class="text-sm flex-1">
-                ${formattedDate}
-                ${isToday ? '<span class="text-xs text-blue-600 font-semibold ml-1">(Hoy)</span>' : ''}
-              </span>
-            </label>
-          `;
-  } ).join( '' )}
-      </div>
-
-      <div class="bg-yellow-50 border-l-4 border-yellow-400 p-3 mb-4 text-sm text-yellow-800">
-        <i class="fas fa-info-circle mr-2"></i>
-        <span id="selectedDeleteCount">${matchingDates.length} fechas seleccionadas</span>
-      </div>
-
-      <div class="flex space-x-3">
-        <button onclick="proceedWithCustomDelete('${dateStr}', '${taskId}')"
-                class="flex-1 bg-red-600 text-white py-3 rounded-lg hover:bg-red-700 transition font-medium">
-          <i class="fas fa-trash-alt mr-2"></i>Eliminar Seleccionadas
-        </button>
-        <button onclick="closeAllModals()"
-                class="flex-1 bg-gray-300 text-gray-700 dark:bg-gray-700 dark:text-gray-200 py-3 rounded-lg hover:bg-gray-400 dark:hover:bg-gray-600 transition font-medium">
-          Cancelar
-        </button>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild( modal );
-
-  // Event listener para actualizar contador
-  document.querySelectorAll( '.custom-delete-date-checkbox' ).forEach( checkbox => {
-    checkbox.addEventListener( 'change', updateDeleteCounter );
-  } );
-}
-
-function toggleAllDeleteDates( checkbox ) {
-  const checkboxes = document.querySelectorAll( '.custom-delete-date-checkbox' );
-  checkboxes.forEach( cb => cb.checked = checkbox.checked );
-  updateDeleteCounter();
-}
-
-function updateDeleteCounter() {
-  const selected = document.querySelectorAll( '.custom-delete-date-checkbox:checked' ).length;
-  const counter = document.getElementById( 'selectedDeleteCount' );
-  if ( counter ) {
-    counter.textContent = `${selected} fecha${selected !== 1 ? 's' : ''} seleccionada${selected !== 1 ? 's' : ''}`;
-  }
-}
-
-function proceedWithCustomDelete( dateStr, taskId ) {
-  const selectedDates = Array.from( document.querySelectorAll( '.custom-delete-date-checkbox:checked' ) )
-    .map( cb => cb.value );
-
-  if ( selectedDates.length === 0 ) {
-    showNotification( "Selecciona al menos una fecha", "error" );
-    return;
-  }
-
-  const task = tasks[ dateStr ]?.find( t => t.id === taskId );
-  if ( !task ) return;
-
-  // Confirmación final (el selector queda debajo)
-  const confirmMsg = `¿Eliminar "${task.title}" en ${selectedDates.length} día${selectedDates.length > 1 ? 's' : ''}?\n\nEsta acción no se puede deshacer.`;
-  if ( !confirm( confirmMsg ) ) {
-    return;
-  }
-
-  // Guardar fechas seleccionadas y ejecutar
-  window.selectedCustomDeleteDates = selectedDates;
-  executeBulkDelete( dateStr, taskId, 'custom' );
 }
 
 // EJECUCIÓN DE ELIMINACIÓN MASIVA
@@ -5888,10 +5820,8 @@ function executeBulkDelete( dateStr, taskId, mode ) {
   renderCalendar();
   updateProgress();
 
-  // Cerrar solo los modales de borrado y refrescar el día si sigue abierto
-  [ "bulkDeleteModal", "bulkDeleteConfirmModal", "customDatesDeleteModal" ].forEach( ( id ) => {
-    document.getElementById( id )?.remove();
-  } );
+  // Cerrar el modal de borrado si quedara abierto y refrescar el día
+  document.getElementById( "deleteTaskModal" )?.remove();
   refreshDayModal( dateStr );
   showNotification(
     ` ${deletedCount} tarea${deletedCount > 1 ? 's' : ''} eliminada${deletedCount > 1 ? 's' : ''} en ${targetDates.length} día${targetDates.length > 1 ? 's' : ''}`,
@@ -6101,6 +6031,7 @@ function notifyRemindersOnEntry() {
     if ( !r ) return;
     if ( r.kind === 'pago' ) {
       ( r.cuotas || [] ).forEach( ( c ) => {
+        if ( c.pagada ) return;
         if ( c.fecha === today ) msgs.push( `Vence hoy: ${c.etiqueta} de "${r.title}" (S/ ${c.monto})` );
         else if ( c.fecha < today ) msgs.push( `Retrasado ${diffDaysStr( c.fecha, today )}d: ${c.etiqueta} de "${r.title}"` );
       } );
@@ -6601,15 +6532,16 @@ function showDayTasksModal( dateStr ) {
           } ).join( '' )}
         ${remItems.map( ( item ) => {
             const style = REMINDER_PILL[ item.kind ] || REMINDER_PILL.pago;
-            const late = reminderOverdueDays( item.kind, dateStr );
+            const late = reminderOverdueDays( item.kind, dateStr, item.paid );
             return `
               <div class="w-full ${late > 0 ? 'bg-red-50' : 'bg-gray-50'} rounded-lg p-2 border-l-4 transition flex items-center gap-1"
-                   style="border-left-color: ${late > 0 ? '#b91c1c' : style.border}">
+                   style="border-left-color: ${item.paid ? '#10b981' : late > 0 ? '#b91c1c' : style.border}">
                 <span class="flex-1 min-w-0 p-1">
-                  <span class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-full ${style.cls} mb-0.5">${reminderLabel( reminders[ item.reminderId ] )}${late > 0 ? ' · atrasada' : ''}</span>
+                  <span class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-full ${style.cls} mb-0.5">${reminderLabel( reminders[ item.reminderId ] )}${item.paid ? ' · pagado' : ''}${late > 0 ? ' · atrasada' : ''}</span>
                   <span class="block font-medium text-sm text-gray-800 break-words">${item.title}</span>
                   <span class="block text-xs text-gray-500">${item.subtitle || ''}${late > 0 ? ` · ${late}d retraso` : ''}</span>
                 </span>
+                ${paymentCheckHTML( item, 'md' )}
                 <button data-action="reminder-edit" data-id="${item.reminderId}"
                         class="text-blue-500 hover:text-blue-700 p-2 rounded-lg hover:bg-blue-100 transition flex-shrink-0" title="Editar">
                   <i class="fas fa-edit text-sm"></i>
